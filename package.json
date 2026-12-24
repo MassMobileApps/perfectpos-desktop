@@ -1,0 +1,26 @@
+{
+  "name": "perfectpos",
+  "productName": "PerfectPOS",
+  "version": "1.1.0",
+  "description": "PerfectPOS retail point of sale desktop app",
+  "author": "PerfectPOS <info@perfectpos.store>",
+  "homepage": "https://www.perfectpos.store/download",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dev": "PERFECTPOS_URL=http://localhost:8080/auth?desktop=1 electron .",
+    "check": "node --check main.cjs && node --check preload.cjs && node --check updater.cjs && node --test test/*.test.cjs",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "43.10.1",
+    "electron-builder": "26.18.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MassMobileApps/perfectpos-desktop.git"
+  }
+}

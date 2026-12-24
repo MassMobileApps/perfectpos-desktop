@@ -1,0 +1,57 @@
+appId: store.perfectpos.desktop
+productName: PerfectPOS
+copyright: Copyright © PerfectPOS
+directories:
+  buildResources: build
+  output: dist
+files:
+  - main.cjs
+  - preload.cjs
+  - updater.cjs
+  - lib.cjs
+  - offline.html
+  - build/icon.png
+  - package.json
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: PerfectPOS-Setup.${ext}
+
+# One click: no wizard, no admin rights, installs for the signed-in Windows
+# user, adds desktop + Start Menu shortcuts and opens PerfectPOS.
+# Running a newer PerfectPOS-Setup.exe updates in place and keeps settings.
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: PerfectPOS
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+
+mac:
+  target:
+    - target: dmg
+      arch: [universal]   # one download for Apple Silicon (M1–M4) and Intel Macs
+  icon: build/icon.icns
+  category: public.app-category.business
+  # Ad-hoc signature: without any signature Apple Silicon Macs report the app
+  # as "damaged". A Developer ID certificate would remove the first-open
+  # warning entirely.
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  artifactName: PerfectPOS-Mac.${ext}
+  extendInfo:
+    NSCameraUsageDescription: PerfectPOS uses the camera to scan barcodes.
+    NSMicrophoneUsageDescription: PerfectPOS does not record audio; this is only asked if a page requests it.
+
+dmg:
+  artifactName: PerfectPOS-Mac.${ext}
+  title: Install PerfectPOS

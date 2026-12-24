@@ -1,0 +1,83 @@
+name: Build and publish installers
+
+# To release a new version: change "version" in package.json, commit, then
+# Actions → "Build and publish installers" → Run workflow.
+# Installers appear on the Releases page and at the fixed links:
+#   https://github.com/MassMobileApps/perfectpos-desktop/releases/latest/download/PerfectPOS-Setup.exe
+#   https://github.com/MassMobileApps/perfectpos-desktop/releases/latest/download/PerfectPOS-Mac.dmg
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - id: v
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; installers will be replaced."
+          else
+            gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "PerfectPOS $TAG" \
+              --notes "Download PerfectPOS-Setup.exe for Windows or PerfectPOS-Mac.dmg for Mac. Install steps: https://www.perfectpos.store/download"
+          fi
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: --win
+            file: dist/PerfectPOS-Setup.exe
+          - os: macos-latest
+            target: --mac
+            file: dist/PerfectPOS-Mac.dmg
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - name: Build installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder ${{ matrix.target }} --publish never
+      - name: Upload to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" "${{ matrix.file }}" --clobber
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish release as latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "${{ needs.prepare.outputs.tag }}" --draft=false --latest
