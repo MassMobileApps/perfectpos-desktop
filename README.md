@@ -48,7 +48,7 @@ cut), so every receipt is exactly as long as it is on any driver. Leave the driv
 80 x 297 mm.
 
 - `receipt-render.cjs` draws the page (offscreen window, zoomed so 72 mm = 576 px, captured in tiles).
-- `escpos.cjs` turns the picture into GS v 0 raster bands, feed and partial cut (tested in `test/escpos.test.cjs`). The picture is fitted into 512 dots (64 mm, with 1 mm clear each side) and centred with ESC a 1, because Epson TM printers can be set to a 576- or 512-dot print area and a 576-dot picture loses its right side on 512 (1.2.1).
+- `escpos.cjs` turns the picture into GS v 0 raster bands, feed and partial cut (tested in `test/escpos.test.cjs`). The picture is fitted into 512 dots (64 mm, with 1 mm clear each side) and centred with ESC a 1, because Epson TM printers can be set to a 576- or 512-dot print area and a 576-dot picture loses its right side on 512 (1.2.1). Blank space of 8+ rows is sent as paper feeds (ESC J) and the picture goes in 64-row bands, so the printer feeds gaps at full speed and doesn't stop and start (1.2.2; about 40% less data).
 - `rawprint.cjs` sends the bytes: Windows spooler "RAW" via PowerShell + winspool, Mac/Linux `lp -o raw`. On Windows one PowerShell helper is started when the app opens (or the setting is turned on) and kept running, taking one JSON line per job, so receipts don't wait for PowerShell to start (1.2.1); if it stops answering, the one-off way is used.
 - The cash drawer pulse (ESC p) is sent with each receipt (the driver's "open drawer" setting is skipped in
   RAW mode); "Open cash drawer" sends the pulse directly too.

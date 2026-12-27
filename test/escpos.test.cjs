@@ -54,8 +54,10 @@ test('long receipts are sent in bands and come back whole', () => {
   const w = 16;
   const h = 700;
   const job = receiptJob(bitmap(w, h, [0, 300, 699]), w, h);
+  // Three single printed rows; the gaps between them are paper feeds, not picture data.
   const bands = job.toString('latin1').split('\x1dv0').length - 1;
   assert.strictEqual(bands, 3);
+  assert.ok(job.length < 400, `blank rows sent as feeds (job is ${job.length} bytes, not ~45,000)`);
   const { rows, bytesPerRow } = decodeRaster(job);
   assert.strictEqual(rows.length / bytesPerRow, 700);
   assert.ok(rows.subarray(699 * bytesPerRow, 700 * bytesPerRow).some((b) => b));
@@ -79,4 +81,20 @@ test('transparent and light pixels are paper, dark pixels print', () => {
   ]);
   const mono = toMonochrome(px, 4, 1);
   assert.strictEqual(mono.rows[0], 0b00110000);
+});
+
+test('blank space becomes paper feeds; text lines stay whole', () => {
+  const { rasterCommands, feedDots } = require('../escpos.cjs');
+  const bytesPerRow = 1;
+  // rows: ink 0-2, gap of 3 (inside a line: kept), ink 6, gap of 20 (fed), ink 27
+  const rows = Buffer.alloc(28);
+  for (const y of [0, 1, 2, 6, 27]) rows[y] = 0xff;
+  const cmds = rasterCommands({ rows, bytesPerRow, height: 28 }, 64, 8);
+  const expected = Buffer.concat([
+    Buffer.from([0x1d, 0x76, 0x30, 0, 1, 0, 7, 0]), rows.subarray(0, 7),
+    feedDots(20),
+    Buffer.from([0x1d, 0x76, 0x30, 0, 1, 0, 1, 0]), rows.subarray(27, 28),
+  ]);
+  assert.deepStrictEqual(cmds, expected);
+  assert.deepStrictEqual([...feedDots(300)], [0x1b, 0x4a, 255, 0x1b, 0x4a, 45]);
 });

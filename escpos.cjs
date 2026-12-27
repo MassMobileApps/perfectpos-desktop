@@ -116,21 +116,56 @@ function fitWidth(mono, srcWidth, target = SAFE_WIDTH_DOTS, margin = 8) {
   return { rows: out, bytesPerRow: outBytes, height: outH };
 }
 
-/**
- * GS v 0 raster image commands for 1-bit rows, in bands (printers buffer a
- * limited amount per command; 256 rows keeps every model happy).
- */
-function rasterCommands(mono, bandRows = 256) {
+/** ESC J n — feed n dots (1/203 in) without printing; repeated for longer gaps. */
+function feedDots(n) {
   const parts = [];
-  for (let y = 0; y < mono.height; y += bandRows) {
-    const h = Math.min(bandRows, mono.height - y);
-    const header = Buffer.from([
-      GS, 0x76, 0x30, 0x00,
-      mono.bytesPerRow & 0xff, (mono.bytesPerRow >> 8) & 0xff,
-      h & 0xff, (h >> 8) & 0xff,
-    ]);
-    parts.push(header, mono.rows.subarray(y * mono.bytesPerRow, (y + h) * mono.bytesPerRow));
+  while (n > 0) {
+    const k = Math.min(255, n);
+    parts.push(Buffer.from([ESC, 0x4a, k]));
+    n -= k;
   }
+  return Buffer.concat(parts);
+}
+
+function rowIsBlank(mono, y) {
+  const start = y * mono.bytesPerRow;
+  for (let i = start; i < start + mono.bytesPerRow; i++) if (mono.rows[i]) return false;
+  return true;
+}
+
+/**
+ * GS v 0 raster image commands for 1-bit rows. Printing a picture is slower
+ * than feeding paper, so runs of blank rows (the space between lines of text)
+ * are sent as paper feeds (ESC J) instead of picture data, and the printed
+ * parts go in small bands so the printer keeps printing while the next band
+ * arrives instead of stopping and starting.
+ */
+function rasterCommands(mono, bandRows = 64, minGap = 8) {
+  const parts = [];
+  const band = (y0, y1) => {
+    for (let y = y0; y < y1; y += bandRows) {
+      const h = Math.min(bandRows, y1 - y);
+      parts.push(
+        Buffer.from([GS, 0x76, 0x30, 0x00, mono.bytesPerRow & 0xff, (mono.bytesPerRow >> 8) & 0xff, h & 0xff, (h >> 8) & 0xff]),
+        mono.rows.subarray(y * mono.bytesPerRow, (y + h) * mono.bytesPerRow),
+      );
+    }
+  };
+  let y = 0;
+  let inkStart = 0;
+  while (y < mono.height) {
+    if (!rowIsBlank(mono, y)) { y++; continue; }
+    let gapEnd = y;
+    while (gapEnd < mono.height && rowIsBlank(mono, gapEnd)) gapEnd++;
+    // Short gaps (inside a line of text) stay part of the picture.
+    if (gapEnd - y >= minGap) {
+      band(inkStart, y);
+      parts.push(feedDots(gapEnd - y));
+      inkStart = gapEnd;
+    }
+    y = gapEnd;
+  }
+  band(inkStart, mono.height);
   return Buffer.concat(parts);
 }
 
@@ -162,13 +197,20 @@ function drawerJob() {
 function decodeRaster(job) {
   const out = [];
   let bytesPerRow = 0;
+  let pendingFeed = 0;
   for (let i = 0; i < job.length; i++) {
     if (job[i] === GS && job[i + 1] === 0x76 && job[i + 2] === 0x30) {
       const xb = job[i + 4] | (job[i + 5] << 8);
       const h = job[i + 6] | (job[i + 7] << 8);
       bytesPerRow = xb;
+      if (pendingFeed) { out.push(Buffer.alloc(pendingFeed * xb)); pendingFeed = 0; }
       out.push(job.subarray(i + 8, i + 8 + xb * h));
       i += 7 + xb * h;
+    } else if (job[i] === ESC && job[i + 1] === 0x4a) {
+      pendingFeed += job[i + 2];
+      i += 2;
+    } else if (job[i] === GS && job[i + 1] === 0x56) {
+      break; // the cut ends the receipt
     }
   }
   return { rows: Buffer.concat(out), bytesPerRow };
@@ -183,6 +225,7 @@ module.exports = {
   DRAWER_KICK,
   toMonochrome,
   rasterCommands,
+  feedDots,
   receiptJob,
   drawerJob,
   feedAndCut,
