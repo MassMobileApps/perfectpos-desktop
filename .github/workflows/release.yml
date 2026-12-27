@@ -40,7 +40,7 @@ jobs:
             echo "Release $TAG already exists; installers will be replaced."
           else
             gh release create "$TAG" --draft --target "$GITHUB_SHA" --title "PerfectPOS $TAG" \
-              --notes "Download PerfectPOS-Setup.exe for Windows or PerfectPOS-Mac.dmg for Mac. Install steps: https://www.perfectpos.store/download"
+              --notes "PerfectPOS desktop ${TAG#v}. Windows: PerfectPOS-Setup-${TAG#v}.exe · Mac: PerfectPOS-Mac-${TAG#v}.dmg (PerfectPOS-Setup.exe / PerfectPOS-Mac.dmg are the same files). Install steps: https://www.perfectpos.store/download"
           fi
 
   build:
@@ -52,9 +52,11 @@ jobs:
           - os: windows-latest
             target: --win
             file: dist/PerfectPOS-Setup.exe
+            versioned: PerfectPOS-Setup-VERSION.exe
           - os: macos-latest
             target: --mac
             file: dist/PerfectPOS-Mac.dmg
+            versioned: PerfectPOS-Mac-VERSION.dmg
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -70,7 +72,13 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ needs.prepare.outputs.tag }}" "${{ matrix.file }}" --clobber
+        # The fixed name is what the website, the in-app updater and old links use;
+        # the copy with the version in its name shows people what they downloaded.
+        run: |
+          TAG="${{ needs.prepare.outputs.tag }}"
+          VERSIONED="dist/$(echo '${{ matrix.versioned }}' | sed "s/VERSION/${TAG#v}/")"
+          cp "${{ matrix.file }}" "$VERSIONED"
+          gh release upload "$TAG" "${{ matrix.file }}" "$VERSIONED" --clobber
 
   publish:
     needs: [prepare, build]
