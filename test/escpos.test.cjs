@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert');
-const { toMonochrome, receiptJob, drawerJob, decodeRaster, DRAWER_KICK, INIT, PRINT_WIDTH_DOTS } = require('../escpos.cjs');
+const { toMonochrome, receiptJob, drawerJob, decodeRaster, fitWidth, DRAWER_KICK, INIT, CENTER, PRINT_WIDTH_DOTS, SAFE_WIDTH_DOTS } = require('../escpos.cjs');
 
 function bitmap(width, height, blackRows, { bgra = false } = {}) {
   const px = Buffer.alloc(width * height * 4, 255);
@@ -15,19 +15,39 @@ function bitmap(width, height, blackRows, { bgra = false } = {}) {
   return px;
 }
 
-test('a receipt picture becomes one print job: reset, image, feed and cut', () => {
+test('a receipt picture becomes one print job: reset, centre, image, feed and cut', () => {
   const w = PRINT_WIDTH_DOTS;
-  const job = receiptJob(bitmap(w, 10, [0, 5]), w, 10);
+  // ink across the middle 400 dots of a 576-dot picture
+  const px = Buffer.alloc(w * 10 * 4, 255);
+  for (const y of [0, 5]) for (let x = 88; x < 488; x++) { const i = (y * w + x) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+  const job = receiptJob(px, w, 10);
   assert.deepStrictEqual(job.subarray(0, 2), INIT);
-  // GS v 0, 72 bytes across, 6 rows (rows below the last ink are dropped)
-  assert.deepStrictEqual([...job.subarray(2, 10)], [0x1d, 0x76, 0x30, 0x00, 72, 0, 6, 0]);
+  assert.deepStrictEqual(job.subarray(2, 5), CENTER);
+  // GS v 0, 64 bytes (512 dots) across, 6 rows (rows below the last ink are dropped)
+  assert.deepStrictEqual([...job.subarray(5, 13)], [0x1d, 0x76, 0x30, 0x00, 64, 0, 6, 0]);
   assert.deepStrictEqual([...job.subarray(-4)], [0x1d, 0x56, 66, 24]);
   const { rows, bytesPerRow } = decodeRaster(job);
-  assert.strictEqual(bytesPerRow, 72);
-  assert.strictEqual(rows.length / 72, 6);
-  assert.strictEqual(rows[0], 0xff);
-  assert.strictEqual(rows[72], 0x00);
-  assert.strictEqual(rows[5 * 72], 0xff);
+  assert.strictEqual(bytesPerRow, 64);
+  // 400 dots centred in 512: starts at dot 56 (byte 7)
+  assert.strictEqual(rows[6], 0x00);
+  assert.strictEqual(rows[7], 0xff);
+  assert.strictEqual(rows[56], 0xff);
+  assert.strictEqual(rows[57], 0x00);
+  assert.strictEqual(rows[64], 0x00);
+});
+
+test('a picture wider than the safe width is scaled down evenly, never cut', () => {
+  const w = 576;
+  const px = Buffer.alloc(w * 100 * 4, 255);
+  for (let y = 0; y < 100; y++) for (const x of [0, 575]) { const i = (y * w + x) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+  const mono = fitWidth(toMonochrome(px, w, 100), w, SAFE_WIDTH_DOTS);
+  assert.strictEqual(mono.bytesPerRow, 64);
+  assert.strictEqual(mono.height, Math.round(100 * 496 / 576));
+  // both edges kept, with 1 mm (8 dots) clear on each side: ink at dots 8 and 503
+  assert.strictEqual(mono.rows[0], 0x00);
+  assert.strictEqual(mono.rows[1] & 0x80, 0x80);
+  assert.strictEqual(mono.rows[62] & 0x01, 0x01);
+  assert.strictEqual(mono.rows[63], 0x00);
 });
 
 test('long receipts are sent in bands and come back whole', () => {
@@ -36,9 +56,9 @@ test('long receipts are sent in bands and come back whole', () => {
   const job = receiptJob(bitmap(w, h, [0, 300, 699]), w, h);
   const bands = job.toString('latin1').split('\x1dv0').length - 1;
   assert.strictEqual(bands, 3);
-  const { rows } = decodeRaster(job);
-  assert.strictEqual(rows.length / 2, 700);
-  assert.strictEqual(rows[699 * 2], 0xff);
+  const { rows, bytesPerRow } = decodeRaster(job);
+  assert.strictEqual(rows.length / bytesPerRow, 700);
+  assert.ok(rows.subarray(699 * bytesPerRow, 700 * bytesPerRow).some((b) => b));
 });
 
 test('the drawer opens only when asked', () => {

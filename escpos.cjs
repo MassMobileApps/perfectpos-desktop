@@ -15,12 +15,23 @@
 
 /** Dots across the printable area of an 80 mm printer at 203 dpi (72 mm). */
 const PRINT_WIDTH_DOTS = 576;
+/**
+ * Width actually sent: 64 mm (512 dots). Epson TM printers can be set to a
+ * 72 mm (576-dot) or a 64 mm (512-dot) print area; a 576-dot picture on a
+ * 512-dot printer loses its right side. 512 dots fits both, and the picture is
+ * centred (ESC a 1) so it sits in the middle of the paper on either setting.
+ */
+const SAFE_WIDTH_DOTS = 512;
 
 const ESC = 0x1b;
 const GS = 0x1d;
 
 /** ESC @ — reset the printer to its defaults. */
 const INIT = Buffer.from([ESC, 0x40]);
+
+/** ESC a n — justification: 1 centres what follows (raster images included), 0 back to left. */
+const CENTER = Buffer.from([ESC, 0x61, 1]);
+const LEFT = Buffer.from([ESC, 0x61, 0]);
 
 /** ESC p 0 25 250 — pulse the cash drawer on pin 2 (50 ms on, 500 ms off). */
 const DRAWER_KICK = Buffer.from([ESC, 0x70, 0x00, 0x19, 0xfa]);
@@ -60,6 +71,52 @@ function toMonochrome(pixels, width, height, { threshold = 160, bgra = false } =
 }
 
 /**
+ * Fits 1-bit rows into `target` dots across: the printed part (left to right
+ * edge of the ink) is centred; if it's wider than `target` it is scaled down
+ * evenly (both ways, so letters keep their shape).
+ */
+function fitWidth(mono, srcWidth, target = SAFE_WIDTH_DOTS, margin = 8) {
+  const { rows, bytesPerRow, height } = mono;
+  const bit = (y, x) => (rows[y * bytesPerRow + (x >> 3)] >> (7 - (x & 7))) & 1;
+  let minX = srcWidth;
+  let maxX = -1;
+  for (let y = 0; y < height; y++) {
+    const base = y * bytesPerRow;
+    for (let b = 0; b < bytesPerRow; b++) {
+      if (!rows[base + b]) continue;
+      for (let k = 0; k < 8; k++) {
+        const x = b * 8 + k;
+        if (x < srcWidth && (rows[base + b] >> (7 - k)) & 1) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+    }
+  }
+  const outBytes = Math.ceil(target / 8);
+  if (maxX < 0) return { rows: Buffer.alloc(0), bytesPerRow: outBytes, height: 0 };
+  const inkW = maxX - minX + 1;
+  // Keep `margin` dots (1 mm) clear on each side.
+  const room = Math.max(8, target - 2 * margin);
+  const scale = inkW > room ? room / inkW : 1;
+  const outW = Math.round(inkW * scale);
+  const outH = Math.max(1, Math.round(height * scale));
+  const x0 = Math.floor((target - outW) / 2);
+  const out = Buffer.alloc(outBytes * outH);
+  for (let y = 0; y < outH; y++) {
+    const sy = scale === 1 ? y : Math.min(height - 1, Math.round((y * (height - 1)) / Math.max(1, outH - 1)));
+    for (let x = 0; x < outW; x++) {
+      const sx = minX + (scale === 1 ? x : Math.round((x * (inkW - 1)) / Math.max(1, outW - 1)));
+      if (bit(sy, sx)) {
+        const tx = x0 + x;
+        out[y * outBytes + (tx >> 3)] |= 0x80 >> (tx & 7);
+      }
+    }
+  }
+  return { rows: out, bytesPerRow: outBytes, height: outH };
+}
+
+/**
  * GS v 0 raster image commands for 1-bit rows, in bands (printers buffer a
  * limited amount per command; 256 rows keeps every model happy).
  */
@@ -81,12 +138,14 @@ function rasterCommands(mono, bandRows = 256) {
  * The whole job for one receipt picture: reset, optional drawer pulse, the
  * image, a short gap, cut.
  */
-function receiptJob(pixels, width, height, { bgra = false, openDrawer = false, threshold } = {}) {
-  const mono = toMonochrome(pixels, width, height, { bgra, threshold });
+function receiptJob(pixels, width, height, { bgra = false, openDrawer = false, threshold, printWidth = SAFE_WIDTH_DOTS } = {}) {
+  const mono = fitWidth(toMonochrome(pixels, width, height, { bgra, threshold }), width, printWidth);
   return Buffer.concat([
     INIT,
     openDrawer ? DRAWER_KICK : Buffer.alloc(0),
+    CENTER,
     rasterCommands(mono),
+    LEFT,
     feedAndCut(24),
   ]);
 }
@@ -117,7 +176,10 @@ function decodeRaster(job) {
 
 module.exports = {
   PRINT_WIDTH_DOTS,
+  SAFE_WIDTH_DOTS,
   INIT,
+  CENTER,
+  fitWidth,
   DRAWER_KICK,
   toMonochrome,
   rasterCommands,

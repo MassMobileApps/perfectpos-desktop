@@ -4,7 +4,7 @@ const fs = require('fs');
 const { checkForUpdates, startAutoUpdates, DOWNLOAD_PAGE } = require('./updater.cjs');
 const { classifyOpenUrl, pickPrinter } = require('./lib.cjs');
 const { receiptJob, drawerJob } = require('./escpos.cjs');
-const { sendRaw } = require('./rawprint.cjs');
+const { sendRaw, warmUp } = require('./rawprint.cjs');
 const { renderReceipt } = require('./receipt-render.cjs');
 
 const APP_URL = process.env.PERFECTPOS_URL || 'https://www.perfectpos.store/auth?desktop=1';
@@ -339,6 +339,7 @@ function registerIpc() {
     if (key === 'directReceipts' || key === 'drawerWithReceipt') {
       const s = readSettings();
       s[key] = !!value;
+      if (key === 'directReceipts' && value) warmUp();
       return writeSettings(s);
     }
     if (key === 'kiosk') { setKiosk(!!value); return readSettings(); }
@@ -412,6 +413,8 @@ app.whenReady().then(() => {
   registerIpc();
   createWindow();
   startAutoUpdates();
+  // Direct receipts: start the printer helper now so the first receipt is quick.
+  if (readSettings().directReceipts) warmUp();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
