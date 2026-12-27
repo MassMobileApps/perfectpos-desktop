@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const { checkForUpdates, startAutoUpdates, DOWNLOAD_PAGE } = require('./updater.cjs');
 const { classifyOpenUrl, pickPrinter } = require('./lib.cjs');
+const { receiptJob, drawerJob } = require('./escpos.cjs');
+const { sendRaw } = require('./rawprint.cjs');
+const { renderReceipt } = require('./receipt-render.cjs');
 
 const APP_URL = process.env.PERFECTPOS_URL || 'https://www.perfectpos.store/auth?desktop=1';
 
@@ -282,6 +285,21 @@ function printHtml(html, options = {}) {
   });
 }
 
+// ---------- direct receipt printing (ESC/POS) ----------
+// Drawing the receipt: receipt-render.cjs; the printer commands: escpos.cjs.
+const renderReceiptImage = (html) => renderReceipt(html, { BrowserWindow, tempDir: app.getPath('temp'), waitForContent: waitForPrintableContent });
+
+/** Prints a receipt as ESC/POS on `deviceName`; copies are sent one after another. */
+async function printReceiptDirect(html, deviceName, { copies = 1, openDrawer = false } = {}) {
+  const img = await renderReceiptImage(html);
+  for (let i = 0; i < Math.max(1, copies); i++) {
+    const job = receiptJob(img.pixels, img.width, img.height, { bgra: true, openDrawer: openDrawer && i === 0 });
+    const res = await sendRaw(deviceName, job);
+    if (!res.success) return res;
+  }
+  return { success: true, message: `Sent to ${deviceName}` };
+}
+
 // Cash drawer: a tiny blank receipt. The drawer opens when the receipt
 // printer's driver is set to "open cash drawer" on print (Epson / Star driver
 // setting) — the settings screen explains this.
@@ -305,7 +323,8 @@ function registerIpc() {
     }));
   });
 
-  ipcMain.handle('pp:get-settings', () => readSettings());
+  // directReceiptsSupported tells the web app this version can print receipts directly.
+  ipcMain.handle('pp:get-settings', () => ({ ...readSettings(), directReceiptsSupported: true }));
 
   ipcMain.handle('pp:set-printer', (_e, docType, printerName) => {
     const s = readSettings();
@@ -316,7 +335,12 @@ function registerIpc() {
   });
 
   ipcMain.handle('pp:set-option', (_e, key, value) => {
-    if (!['kiosk', 'autoLaunch'].includes(key)) return readSettings();
+    if (!['kiosk', 'autoLaunch', 'directReceipts', 'drawerWithReceipt'].includes(key)) return readSettings();
+    if (key === 'directReceipts' || key === 'drawerWithReceipt') {
+      const s = readSettings();
+      s[key] = !!value;
+      return writeSettings(s);
+    }
     if (key === 'kiosk') { setKiosk(!!value); return readSettings(); }
     const s = readSettings();
     s.autoLaunch = !!value;
@@ -328,6 +352,20 @@ function registerIpc() {
     const s = readSettings();
     const saved = opts.deviceName || (s.printers || {})[docType] || (s.printers || {}).default;
     const { deviceName, missing } = await resolvePrinter(event.sender, saved);
+    // Direct printing only on the receipt printer chosen in Settings, never a
+    // fallback printer (ESC/POS on an office printer prints gibberish).
+    if (docType === 'receipt' && s.directReceipts && deviceName && !missing && !opts.pageSize) {
+      try {
+        const res = await printReceiptDirect(html, deviceName, {
+          copies: opts.copies || 1,
+          openDrawer: s.drawerWithReceipt !== false,
+        });
+        if (res.success) return res;
+        console.error('Direct receipt failed, printing normally:', res.message);
+      } catch (e) {
+        console.error('Direct receipt failed, printing normally:', e);
+      }
+    }
     return printHtml(html, {
       docType,
       deviceName,
@@ -342,6 +380,11 @@ function registerIpc() {
     const s = readSettings();
     const saved = (s.printers || {}).receipt || (s.printers || {}).default;
     const { deviceName, missing } = await resolvePrinter(event.sender, saved);
+    if (s.directReceipts && deviceName && !missing) {
+      const res = await sendRaw(deviceName, drawerJob());
+      if (res.success) return { success: true, message: 'Drawer opened' };
+      console.error('Direct drawer pulse failed, using the driver:', res.message);
+    }
     return printHtml(DRAWER_HTML, {
       deviceName,
       missing,

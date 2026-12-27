@@ -37,3 +37,21 @@ your PC" (More info → Run anyway) and a Mac asks once in System Settings →
 Privacy & Security → Open Anyway. A Windows code-signing certificate (for
 example Azure Trusted Signing) and an Apple Developer ID remove those warnings;
 add them as repository secrets and set them in `electron-builder.yml`.
+
+## Direct receipt printing (1.2.0)
+
+Some receipt printer drivers (Epson TM-T20III on Windows) ignore the page length the app asks for: on
+80 x 297 mm paper long receipts are cut off, on 80 x 3276 mm a long blank strip feeds out. With
+**Settings › Desktop & Printers › Print receipts directly** turned on, receipts are drawn as a picture at the
+printer's resolution (576 dots = 72 mm) and sent to the receipt printer as ESC/POS commands (image, feed,
+cut), so every receipt is exactly as long as it is on any driver. Leave the driver's paper size at
+80 x 297 mm.
+
+- `receipt-render.cjs` draws the page (offscreen window, zoomed so 72 mm = 576 px, captured in tiles).
+- `escpos.cjs` turns the picture into GS v 0 raster bands, feed and partial cut (tested in `test/escpos.test.cjs`).
+- `rawprint.cjs` sends the bytes: Windows spooler "RAW" via PowerShell + winspool, Mac/Linux `lp -o raw`.
+- The cash drawer pulse (ESC p) is sent with each receipt (the driver's "open drawer" setting is skipped in
+  RAW mode); "Open cash drawer" sends the pulse directly too.
+- Only on the receipt printer chosen in Settings (never a fallback printer); if direct printing fails, the
+  receipt prints the normal way.
+

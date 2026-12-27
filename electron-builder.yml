@@ -9,6 +9,9 @@ files:
   - preload.cjs
   - updater.cjs
   - lib.cjs
+  - escpos.cjs
+  - rawprint.cjs
+  - receipt-render.cjs
   - offline.html
   - build/icon.png
   - package.json
