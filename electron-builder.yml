@@ -12,6 +12,8 @@ files:
   - escpos.cjs
   - rawprint.cjs
   - receipt-render.cjs
+  - tag-render.cjs
+  - zpl.cjs
   - offline.html
   - build/icon.png
   - package.json

@@ -55,3 +55,6 @@ cut), so every receipt is exactly as long as it is on any driver. Leave the driv
 - Only on the receipt printer chosen in Settings (never a fallback printer); if direct printing fails, the
   receipt prints the normal way.
 
+## Price tags straight to a Zebra (1.3.0)
+
+Settings › Desktop & Printers › **Print price tags directly (Zebra)**. Tags for the 2.4" × 1.3" Zebra label are drawn at 203 dpi (`tag-render.cjs`) and sent as ZPL (`zpl.cjs`: one compressed `^GFA` graphic per label, `^PW487 ^LL264`, tear-off `^MMT`) through the same raw printing as receipts, so the driver's label size can't cut the right side off and every tag, the last included, feeds out to the tear bar. **Tag position** moves the print left/right in dots (`tagShiftDots`). Anything that fails prints the normal way.

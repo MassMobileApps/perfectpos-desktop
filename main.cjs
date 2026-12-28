@@ -6,6 +6,8 @@ const { classifyOpenUrl, pickPrinter } = require('./lib.cjs');
 const { receiptJob, drawerJob } = require('./escpos.cjs');
 const { sendRaw, warmUp } = require('./rawprint.cjs');
 const { renderReceipt } = require('./receipt-render.cjs');
+const { renderTags } = require('./tag-render.cjs');
+const { tagsJob } = require('./zpl.cjs');
 
 const APP_URL = process.env.PERFECTPOS_URL || 'https://www.perfectpos.store/auth?desktop=1';
 
@@ -300,6 +302,17 @@ async function printReceiptDirect(html, deviceName, { copies = 1, openDrawer = f
   return { success: true, message: `Sent to ${deviceName}` };
 }
 
+// ---------- direct price tags (Zebra ZPL) ----------
+// Drawing the tags: tag-render.cjs; the printer commands: zpl.cjs.
+async function printTagsDirect(html, deviceName, { widthIn, heightIn, shiftDots = 0 }) {
+  const img = await renderTags(html, { BrowserWindow, tempDir: app.getPath('temp'), waitForContent: waitForPrintableContent, widthIn, heightIn });
+  const job = tagsJob(img.pixels, img.width, img.height, img.labelHeight, { bgra: true, widthDots: img.width, shiftDots, starts: img.starts });
+  if (!job.labels) return { success: false, message: 'The tags drew blank' };
+  const res = await sendRaw(deviceName, job.zpl);
+  if (!res.success) return res;
+  return { success: true, message: `${job.labels} tag${job.labels === 1 ? '' : 's'} sent to ${deviceName}` };
+}
+
 // Cash drawer: a tiny blank receipt. The drawer opens when the receipt
 // printer's driver is set to "open cash drawer" on print (Epson / Star driver
 // setting) — the settings screen explains this.
@@ -324,7 +337,7 @@ function registerIpc() {
   });
 
   // directReceiptsSupported tells the web app this version can print receipts directly.
-  ipcMain.handle('pp:get-settings', () => ({ ...readSettings(), directReceiptsSupported: true }));
+  ipcMain.handle('pp:get-settings', () => ({ ...readSettings(), directReceiptsSupported: true, directTagsSupported: true }));
 
   ipcMain.handle('pp:set-printer', (_e, docType, printerName) => {
     const s = readSettings();
@@ -335,11 +348,16 @@ function registerIpc() {
   });
 
   ipcMain.handle('pp:set-option', (_e, key, value) => {
-    if (!['kiosk', 'autoLaunch', 'directReceipts', 'drawerWithReceipt'].includes(key)) return readSettings();
-    if (key === 'directReceipts' || key === 'drawerWithReceipt') {
+    if (!['kiosk', 'autoLaunch', 'directReceipts', 'drawerWithReceipt', 'directTags', 'tagShiftDots'].includes(key)) return readSettings();
+    if (key === 'tagShiftDots') {
+      const n = Math.max(-80, Math.min(80, Math.round(Number(value) || 0)));
+      writeSettings({ ...readSettings(), tagShiftDots: n });
+      return readSettings();
+    }
+    if (key === 'directReceipts' || key === 'drawerWithReceipt' || key === 'directTags') {
       const s = readSettings();
       s[key] = !!value;
-      if (key === 'directReceipts' && value) warmUp();
+      if ((key === 'directReceipts' || key === 'directTags') && value) warmUp();
       return writeSettings(s);
     }
     if (key === 'kiosk') { setKiosk(!!value); return readSettings(); }
@@ -365,6 +383,19 @@ function registerIpc() {
         console.error('Direct receipt failed, printing normally:', res.message);
       } catch (e) {
         console.error('Direct receipt failed, printing normally:', e);
+      }
+    }
+    // Zebra price tags as ZPL, only on the tag printer chosen in Settings.
+    const zt = opts.zebraTag;
+    if (docType === 'tag' && s.directTags && deviceName && !missing && zt && Number(zt.widthIn) > 0 && Number(zt.heightIn) > 0) {
+      try {
+        const res = await printTagsDirect(html, deviceName, {
+          widthIn: Math.min(4.1, Number(zt.widthIn)), heightIn: Math.min(6, Number(zt.heightIn)), shiftDots: Number(s.tagShiftDots) || 0,
+        });
+        if (res.success) return res;
+        console.error('Direct tags failed, printing normally:', res.message);
+      } catch (e) {
+        console.error('Direct tags failed, printing normally:', e);
       }
     }
     return printHtml(html, {
@@ -414,7 +445,7 @@ app.whenReady().then(() => {
   createWindow();
   startAutoUpdates();
   // Direct receipts: start the printer helper now so the first receipt is quick.
-  if (readSettings().directReceipts) warmUp();
+  if (readSettings().directReceipts || readSettings().directTags) warmUp();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
